@@ -1,0 +1,129 @@
+diff -ruN host-qa/atrac-plus-budget-prototype-r1/baseline/source/src/atrac/at3p/at3p.cpp host-qa/atrac-plus-budget-prototype-r1/fork/source/src/atrac/at3p/at3p.cpp
+--- host-qa/atrac-plus-budget-prototype-r1/baseline/source/src/atrac/at3p/at3p.cpp	2026-07-08 11:29:06
++++ host-qa/atrac-plus-budget-prototype-r1/fork/source/src/atrac/at3p/at3p.cpp	2026-10-24 22:20:50
+@@ -37,7 +37,7 @@
+ class TAt3PEnc::TImpl {
+ public:
+     TImpl(ICompressedOutput* out, int channels, TSettings settings)
+-        : BitStream(out, 2048)
++        : BitStream(out, settings.FrameSize)
+         , ChannelCtx(channels)
+         , GhaProcessor(MakeGhaProcessor0(channels == 2))
+         , Settings(settings)
+diff -ruN host-qa/atrac-plus-budget-prototype-r1/baseline/source/src/atrac3p.h host-qa/atrac-plus-budget-prototype-r1/fork/source/src/atrac3p.h
+--- host-qa/atrac-plus-budget-prototype-r1/baseline/source/src/atrac3p.h	2026-07-08 11:29:06
++++ host-qa/atrac-plus-budget-prototype-r1/fork/source/src/atrac3p.h	2026-10-24 22:20:50
+@@ -35,6 +35,7 @@
+             GHA_ENABLED = GHA_PASS_INPUT | GHA_WRITE_TONAL | GHA_WRITE_RESIUDAL
+         };
+         uint8_t UseGha;
++        uint16_t FrameSize = 2048;
+ 
+         TSettings()
+             : UseGha(GHA_ENABLED)
+diff -ruN host-qa/atrac-plus-budget-prototype-r1/baseline/source/src/help.cpp host-qa/atrac-plus-budget-prototype-r1/fork/source/src/help.cpp
+--- host-qa/atrac-plus-budget-prototype-r1/baseline/source/src/help.cpp	2026-07-08 11:29:06
++++ host-qa/atrac-plus-budget-prototype-r1/fork/source/src/help.cpp	2026-10-24 22:25:13
+@@ -15,7 +15,7 @@
+ -o			path to output file
+ -h			print help and exit
+ 
+---bitrate		allow to specify bitrate (for ATRAC3 + RealMedia container only)
++--bitrate		ATRAC3 rate, or ATRAC3Plus 64 or 256 kb/s (48 disabled)
+ 
+ Advanced options:
+ --bfuidxconst		Set constant amount of used BFU (ATRAC1, ATRAC3).
+diff -ruN host-qa/atrac-plus-budget-prototype-r1/baseline/source/src/main.cpp host-qa/atrac-plus-budget-prototype-r1/fork/source/src/main.cpp
+--- host-qa/atrac-plus-budget-prototype-r1/baseline/source/src/main.cpp	2026-07-08 11:29:06
++++ host-qa/atrac-plus-budget-prototype-r1/fork/source/src/main.cpp	2026-10-24 22:28:27
+@@ -76,6 +76,15 @@
+     return ext;
+ }
+ 
++static uint32_t Atrac3PlusFrameSize(int bitrate)
++{
++    switch (bitrate) {
++        case 64: return 376;
++        case 256: return 1488;
++        default: throw std::invalid_argument("ATRAC3Plus supports 64 or 256 kb/s in this prototype");
++    }
++}
++
+ static int checkedStoi(const char* data, int min, int max, int def)
+ {
+     int tmp = 0;
+@@ -255,6 +264,7 @@
+                                   const string& outFile,
+                                   const bool noStdOut,
+                                   int numChannels,
++                                  uint32_t encodedFrameSize,
+                                   uint64_t* totalSamples,
+                                   const TWavPtr& wavIO,
+                                   TPcmEnginePtr* pcmEngine,
+@@ -283,7 +293,7 @@
+             "test",
+             numChannels,
+             (int32_t)numFrames, OMAC_ID_ATRAC3PLUS,
+-            2048,
++            encodedFrameSize,
+             false));
+     }
+ 
+@@ -302,6 +312,7 @@
+                                             numChannels,
+                                             TPCMEngine::TReaderPtr(wavIO->GetPCMReader())));
+     TAt3PEnc::TSettings settings;
++    settings.FrameSize = static_cast<uint16_t>(encodedFrameSize);
+     if (advancedOpt) {
+         TAt3PEnc::ParseAdvancedOpt(advancedOpt, settings);
+     }
+@@ -339,6 +350,9 @@
+     NAtrac1::TAtrac1EncodeSettings::EWindowMode windowMode = NAtrac1::TAtrac1EncodeSettings::EWindowMode::EWM_AUTO;
+     uint32_t winMask = 0; //0 - all is long
+     uint32_t bitrate = 0; //0 - use default for codec
++    bool bitrateSpecified = false;
++    string bitrateArgument;
++    uint32_t atrac3PlusFrameSize = 2048;
+     while ((ch = getopt_long(argc, argv, "e:dhi:o:m", longopts, NULL)) != -1) {
+         switch (ch) {
+             case O_ENCODE:
+@@ -379,6 +393,8 @@
+                 return 0;
+                 break;
+             case O_BITRATE:
++                bitrateSpecified = true;
++                bitrateArgument = optarg;
+                 bitrate = checkedStoi(optarg, 32, 384, 0);
+                 break;
+             case O_BFUIDXCONST:
+@@ -423,6 +439,21 @@
+         return 1;
+     }
+ 
++    if (bitrateSpecified && mode == (E_ENCODE | E_ATRAC3PLUS)) {
++        size_t parsed = 0;
++        int requestedBitrate = 0;
++        try {
++            requestedBitrate = stoi(bitrateArgument, &parsed);
++            if (parsed != bitrateArgument.size())
++                throw std::invalid_argument("trailing bitrate characters");
++            atrac3PlusFrameSize = Atrac3PlusFrameSize(requestedBitrate);
++        } catch (const std::exception&) {
++            cerr << "Invalid ATRAC3Plus bitrate: " << bitrateArgument
++                 << " (supported: 64, 256; 48 is disabled due to an encoder limit)" << endl;
++            return 1;
++        }
++    }
++
+     if (inFile.empty()) {
+         cerr << "No input file" << endl;
+         return 1;
+@@ -476,7 +507,7 @@
+             {
+                 wavIO = OpenWavFile(inFile);
+                 PrepareAtrac3PEncoder(inFile, outFile, noStdOut, wavIO->GetChannelNum(),
+-                    &totalSamples, wavIO, &pcmEngine, &atracProcessor, advancedOpt);
++                    atrac3PlusFrameSize, &totalSamples, wavIO, &pcmEngine, &atracProcessor, advancedOpt);
+                 pcmFrameSz = 2048;
+             }
+             break;

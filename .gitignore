@@ -1,0 +1,29 @@
+# Build outputs
+/core/target/
+/dist/
+/bin/
+
+# macOS & editor clutter
+.DS_Store
+._*
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Media, device dumps, and private key material (never commit)
+*.OMA
+*.oma
+*.DAT
+*.dat
+*.BAK
+*.bak
+*.flac
+*.wav
+*.mp3
+*.bin
+*.private.*
+unit-key*
+DvID*
+SRCIDLST*
+backups/
