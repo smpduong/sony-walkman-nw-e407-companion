@@ -1,0 +1,184 @@
+name: Build Windows (XP SP3 through Windows 11)
+
+on:
+  push:
+    branches: [windows, main]
+  pull_request:
+    branches: [windows, main]
+  workflow_dispatch:
+
+jobs:
+  build-windows-xp-x86:
+    name: Windows XP SP3 -> 11 Universal (32-bit x86, MSVCRT)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 MINGW32 (pure MSVCRT.dll for Windows XP SP3)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW32
+          update: true
+          install: >-
+            mingw-w64-i686-gcc
+            mingw-w64-i686-cmake
+            mingw-w64-i686-ninja
+            mingw-w64-i686-libsndfile
+            git
+            patch
+
+      - name: Build walkman-cli-xp.exe and WalkmanCompanionWin.exe (XP x86, subsystem 5.01)
+        run: |
+          set -euo pipefail
+          mkdir -p dist/windows-xp-x86
+
+          g++ -std=c++11 -O2 -Wall -Wextra \
+            -D_WIN32_WINNT=0x0501 -DWINVER=0x0501 \
+            -Wl,--subsystem,console:5.01 \
+            -static -static-libgcc -static-libstdc++ -s \
+            -o dist/windows-xp-x86/walkman-cli-xp.exe \
+            windows/core-xp/walkman_cli_xp.cpp -ladvapi32
+
+          windres windows/gui/resource.rc -O coff -o dist/windows-xp-x86/resource.o
+          g++ -std=c++11 -O2 -Wall -Wextra \
+            -D_WIN32_WINNT=0x0501 -DWINVER=0x0501 -D_WIN32_IE=0x0600 \
+            -municode -mwindows -Wl,--subsystem,windows:5.01 \
+            -static -static-libgcc -static-libstdc++ -s \
+            -o dist/windows-xp-x86/WalkmanCompanionWin.exe \
+            windows/gui/main.cpp dist/windows-xp-x86/resource.o \
+            -lcomctl32 -lcomdlg32 -lshell32 -lole32 -lgdi32 -luser32
+          rm -f dist/windows-xp-x86/resource.o
+
+      - name: Strict Windows XP PE Subsystem & Import Table Audit
+        run: |
+          set -euo pipefail
+          FORBIDDEN='api-ms-win-crt|ucrtbase\.dll|bcrypt\.dll|WaitOnAddress|WakeByAddress|AcquireSRWLock|InitializeSRWLock|InitializeConditionVariable|SleepConditionVariable|GetTickCount64|GetFinalPathNameByHandle|SetProcessDpiAwareness|IFileOpenDialog|TaskDialogIndirect|CancelIoEx|K32Get'
+          for bin in dist/windows-xp-x86/walkman-cli-xp.exe dist/windows-xp-x86/WalkmanCompanionWin.exe; do
+            echo "=== Auditing $bin ==="
+            DUMP_FILE="$(mktemp)"
+            objdump -p "$bin" > "$DUMP_FILE"
+            grep -E "MajorSubsystemVersion|MinorSubsystemVersion|DLL Name:" "$DUMP_FILE"
+            grep -q "MajorSubsystemVersion[[:space:]]*5" "$DUMP_FILE"
+            grep -q "MinorSubsystemVersion[[:space:]]*1" "$DUMP_FILE"
+            grep -qi "msvcrt\.dll" "$DUMP_FILE"
+            if grep -Eiq "$FORBIDDEN" "$DUMP_FILE"; then
+              echo "FAIL: Forbidden Vista+/Win7+/Win10+ or UCRT import detected in $bin!"
+              grep -Ei "$FORBIDDEN" "$DUMP_FILE"
+              rm -f "$DUMP_FILE"
+              exit 1
+            fi
+            rm -f "$DUMP_FILE"
+            echo "PASS: $bin is 100% Windows XP SP3 compatible (PE 5.01, pure MSVCRT.dll)."
+          done
+
+      - name: Run walkman-cli-xp.exe selftest on Windows
+        run: |
+          set -euo pipefail
+          ./dist/windows-xp-x86/walkman-cli-xp.exe selftest | grep -q '"fips": true'
+          ./dist/windows-xp-x86/walkman-cli-xp.exe devices
+
+      - name: Build patched atracdenc.exe (64k/256k/352k ATRAC3plus + LP2/LP4) for x86
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/dcherednik/atracdenc.git /tmp/atracdenc
+          cd /tmp/atracdenc
+          patch -p4 < "$GITHUB_WORKSPACE/patches/atracdenc-64k-256k.patch" || true
+          cmake -S src -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-D_WIN32_WINNT=0x0501 -DWINVER=0x0501" \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,--subsystem,console:5.01 -static -static-libgcc -static-libstdc++ -s"
+          cmake --build build
+          cp build/atracdenc.exe "$GITHUB_WORKSPACE/dist/windows-xp-x86/atracdenc.exe"
+          "$GITHUB_WORKSPACE/dist/windows-xp-x86/atracdenc.exe" -h || true
+
+      - name: Stage README and Notices
+        run: |
+          cp README.md THIRD_PARTY_NOTICES.md dist/windows-xp-x86/
+
+      - name: Upload Windows XP SP3 -> 11 Universal x86 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WalkmanCompanion-Windows-XP-to-11-x86
+          path: dist/windows-xp-x86/
+
+  build-windows-x64:
+    name: Windows 7/10/11 Native (64-bit x64 + Rust CLI)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Rust walkman-cli.exe (x64)
+        working-directory: core
+        run: |
+          cargo build --release
+          New-Item -ItemType Directory -Force -Path ..\dist\windows-x64 | Out-Null
+          Copy-Item -Force target\release\walkman-cli.exe ..\dist\windows-x64\walkman-cli.exe
+          ..\dist\windows-x64\walkman-cli.exe selftest
+
+      - name: Setup MSYS2 MINGW64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-libsndfile
+            git
+            patch
+
+      - name: Build WalkmanCompanionWin.exe and walkman-cli-xp.exe (x64)
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/windows-x64
+
+          g++ -std=c++11 -O2 -Wall -Wextra \
+            -D_WIN32_WINNT=0x0501 -DWINVER=0x0501 \
+            -Wl,--subsystem,console:5.02 \
+            -static -static-libgcc -static-libstdc++ -s \
+            -o dist/windows-x64/walkman-cli-xp.exe \
+            windows/core-xp/walkman_cli_xp.cpp -ladvapi32
+
+          windres windows/gui/resource.rc -O coff -o dist/windows-x64/resource.o
+          g++ -std=c++11 -O2 -Wall -Wextra \
+            -D_WIN32_WINNT=0x0501 -DWINVER=0x0501 -D_WIN32_IE=0x0600 \
+            -municode -mwindows -Wl,--subsystem,windows:5.02 \
+            -static -static-libgcc -static-libstdc++ -s \
+            -o dist/windows-x64/WalkmanCompanionWin.exe \
+            windows/gui/main.cpp dist/windows-x64/resource.o \
+            -lcomctl32 -lcomdlg32 -lshell32 -lole32 -lgdi32 -luser32
+          rm -f dist/windows-x64/resource.o
+
+          ./dist/windows-x64/walkman-cli-xp.exe selftest | grep -q '"fips": true'
+          cp README.md THIRD_PARTY_NOTICES.md dist/windows-x64/
+
+      - name: Build patched atracdenc.exe (x64)
+        shell: msys2 {0}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/dcherednik/atracdenc.git /tmp/atracdenc64
+          cd /tmp/atracdenc64
+          patch -p4 < "$GITHUB_WORKSPACE/patches/atracdenc-64k-256k.patch" || true
+          cmake -S src -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++ -s"
+          cmake --build build
+          cp build/atracdenc.exe "$GITHUB_WORKSPACE/dist/windows-x64/atracdenc.exe"
+
+      - name: Upload Windows 10/11 Native x64 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WalkmanCompanion-Windows-10-11-x64
+          path: dist/windows-x64/

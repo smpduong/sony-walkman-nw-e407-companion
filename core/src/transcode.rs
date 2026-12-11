@@ -48,10 +48,28 @@ impl TargetCodec {
     }
 }
 
+fn apply_hidden_window(_cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        _cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+}
+
 pub fn find_binary(name: &str, extra_candidates: &[PathBuf]) -> Option<PathBuf> {
+    let bin_name = if cfg!(windows) && !name.ends_with(".exe") {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
-            for rel in [name, &format!("../Resources/bin/{name}"), &format!("bin/{name}")] {
+            for rel in [
+                bin_name.as_str(),
+                &format!("../Resources/bin/{bin_name}"),
+                &format!("../bin/{bin_name}"),
+                &format!("bin/{bin_name}"),
+            ] {
                 let p = dir.join(rel);
                 if p.is_file() {
                     return Some(p);
@@ -64,10 +82,21 @@ pub fn find_binary(name: &str, extra_candidates: &[PathBuf]) -> Option<PathBuf> 
             return Some(c.clone());
         }
     }
-    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
-        let p = Path::new(dir).join(name);
-        if p.is_file() {
-            return Some(p);
+    if let Ok(path_var) = env::var("PATH") {
+        for dir in env::split_paths(&path_var) {
+            let p = dir.join(&bin_name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+            let p = Path::new(dir).join(&bin_name);
+            if p.is_file() {
+                return Some(p);
+            }
         }
     }
     None
@@ -127,7 +156,9 @@ pub fn probe_audio(input: &Path) -> Result<ProbedAudio, String> {
     let mut channels = 2u32;
 
     if let Some(ffprobe) = find_ffprobe() {
-        let out = Command::new(ffprobe)
+        let mut cmd = Command::new(ffprobe);
+        apply_hidden_window(&mut cmd);
+        let out = cmd
             .args([
                 "-v", "error",
                 "-show_entries", "format=duration:stream=codec_name,sample_rate,channels:format_tags=title,artist,album,genre,TITLE,ARTIST,ALBUM,GENRE",
@@ -187,6 +218,7 @@ pub fn probe_audio(input: &Path) -> Result<ProbedAudio, String> {
 pub fn decode_to_wav_44100_stereo(input: &Path, wav_out: &Path, gain_db: f64) -> Result<(), String> {
     if let Some(ffmpeg) = find_ffmpeg() {
         let mut cmd = Command::new(ffmpeg);
+        apply_hidden_window(&mut cmd);
         cmd.args(["-v", "error", "-y", "-i"]).arg(input).args(["-vn"]);
         if gain_db.abs() > 0.01 {
             cmd.args(["-af", &format!("volume={gain_db:.2}dB")]);
@@ -198,17 +230,32 @@ pub fn decode_to_wav_44100_stereo(input: &Path, wav_out: &Path, gain_db: f64) ->
         }
         return Ok(());
     }
-    // Fallback to macOS built-in afconvert (works without Homebrew for FLAC/WAV/AIFF/M4A/ALAC/MP3)
-    let st = Command::new("/usr/bin/afconvert")
-        .args(["-f", "WAVE", "-d", "LEI16@44100", "-c", "2"])
-        .arg(input)
-        .arg(wav_out)
-        .output()
-        .map_err(|e| format!("spawn afconvert: {e}"))?;
-    if !st.status.success() {
-        return Err(format!("afconvert failed: {}", String::from_utf8_lossy(&st.stderr)));
+    #[cfg(target_os = "macos")]
+    {
+        let st = Command::new("/usr/bin/afconvert")
+            .args(["-f", "WAVE", "-d", "LEI16@44100", "-c", "2"])
+            .arg(input)
+            .arg(wav_out)
+            .output()
+            .map_err(|e| format!("spawn afconvert: {e}"))?;
+        if !st.status.success() {
+            return Err(format!("afconvert failed: {}", String::from_utf8_lossy(&st.stderr)));
+        }
+        return Ok(());
     }
-    Ok(())
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Direct WAV passthrough when input is already a .wav and ffmpeg is absent
+        if input
+            .extension()
+            .map(|e| e.eq_ignore_ascii_case("wav"))
+            .unwrap_or(false)
+        {
+            std::fs::copy(input, wav_out).map_err(|e| format!("copy wav: {e}"))?;
+            return Ok(());
+        }
+        Err("ffmpeg.exe not found. Place ffmpeg.exe next to walkman-cli.exe or on PATH to decode non-WAV formats.".into())
+    }
 }
 
 pub fn encode_to_target(
@@ -223,6 +270,7 @@ pub fn encode_to_target(
             let ffmpeg = find_ffmpeg().ok_or("MP3 encoding requires ffmpeg (install via Homebrew or use ATRAC)")?;
             let out_mp3 = work_dir.join(format!("{stem_id}.mp3"));
             let mut cmd = Command::new(ffmpeg);
+            apply_hidden_window(&mut cmd);
             cmd.args(["-v", "error", "-y", "-i"]).arg(input).args(["-vn"]);
             if gain_db.abs() > 0.01 {
                 cmd.args(["-af", &format!("volume={gain_db:.2}dB")]);
@@ -249,6 +297,7 @@ pub fn encode_to_target(
             let ffmpeg = find_ffmpeg().ok_or("MP3 VBR encoding requires ffmpeg")?;
             let out_mp3 = work_dir.join(format!("{stem_id}.mp3"));
             let mut cmd = Command::new(ffmpeg);
+            apply_hidden_window(&mut cmd);
             cmd.args(["-v", "error", "-y", "-i"]).arg(input).args(["-vn"]);
             if gain_db.abs() > 0.01 {
                 cmd.args(["-af", &format!("volume={gain_db:.2}dB")]);
@@ -274,6 +323,7 @@ pub fn encode_to_target(
             let oma_path = work_dir.join(format!("{stem_id}.oma"));
             decode_to_wav_44100_stereo(input, &wav_path, gain_db)?;
             let mut cmd = Command::new(atracdenc);
+            apply_hidden_window(&mut cmd);
             match codec {
                 TargetCodec::Atrac3Plus64 => {
                     cmd.args(["-e", "atrac3plus", "--bitrate=64"]);

@@ -2,7 +2,9 @@
 //! public LGPL FFmpeg omadec.c LEAF_TABLE EKB 0001001D unwrap,
 //! NW-E407 MP3 encID=0xFFFE XOR key derivation, and pure-Rust SHA-256.
 
+#[cfg(not(windows))]
 use std::fs::File;
+#[cfg(not(windows))]
 use std::io::Read;
 
 // ============================================================================
@@ -171,10 +173,24 @@ pub fn des_cbc_mac(key8: &[u8; 8], data: &[u8]) -> [u8; 8] {
     prev
 }
 
+#[cfg(not(windows))]
 pub fn random_bytes(len: usize) -> Vec<u8> {
     let mut f = File::open("/dev/urandom").expect("open /dev/urandom");
     let mut buf = vec![0u8; len];
     f.read_exact(&mut buf).expect("read /dev/urandom");
+    buf
+}
+
+#[cfg(windows)]
+pub fn random_bytes(len: usize) -> Vec<u8> {
+    // advapi32!SystemFunction036 (RtlGenRandom) is available on Windows XP SP3 through Windows 11.
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn SystemFunction036(random_buffer: *mut u8, random_buffer_length: u32) -> u8;
+    }
+    let mut buf = vec![0u8; len];
+    let ok = unsafe { SystemFunction036(buf.as_mut_ptr(), buf.len() as u32) };
+    assert_ne!(ok, 0, "RtlGenRandom (SystemFunction036) failed");
     buf
 }
 
