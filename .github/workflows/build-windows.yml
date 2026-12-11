@@ -220,10 +220,11 @@ jobs:
             -DCMAKE_PREFIX_PATH=/tmp/snd64 \
             -DLIBSNDFILE_INCLUDE_DIR=/tmp/snd64/include \
             -DSNDFILE_LIBRARIES=/tmp/snd64/lib/libsndfile.a \
+            -DCMAKE_CXX_FLAGS="-include cstdint" \
             -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++ -s"
           cmake --build build
           cp build/atracdenc.exe "$GITHUB_WORKSPACE/dist/windows-x64/atracdenc.exe"
-          "$GITHUB_WORKSPACE/dist/windows-x64/atracdenc.exe" -h 2>&1 | grep -q "64 or 256"
+          ("$GITHUB_WORKSPACE/dist/windows-x64/atracdenc.exe" -h 2>&1 || true) | grep -q "64 or 256"
 
           cp "$GITHUB_WORKSPACE/README.md" "$GITHUB_WORKSPACE/THIRD_PARTY_NOTICES.md" "$GITHUB_WORKSPACE/dist/windows-x64/"
           ls -lh "$GITHUB_WORKSPACE/dist/windows-x64/"
