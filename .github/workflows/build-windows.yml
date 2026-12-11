@@ -22,12 +22,12 @@ jobs:
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW32
+          suppress-deprecation-warnings: msystem-mingw32
           update: true
           install: >-
             mingw-w64-i686-gcc
             mingw-w64-i686-cmake
             mingw-w64-i686-ninja
-            mingw-w64-i686-libsndfile
             git
             patch
 
@@ -53,11 +53,42 @@ jobs:
             -lcomctl32 -lcomdlg32 -lshell32 -lole32 -lgdi32 -luser32
           rm -f dist/windows-xp-x86/resource.o
 
+      - name: Build static patched atracdenc.exe (XP x86, 64k/256k/352k ATRAC3plus + LP2/LP4)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 1.2.2 https://github.com/libsndfile/libsndfile.git /tmp/libsndfile32
+          cmake -S /tmp/libsndfile32 -B /tmp/libsndfile32/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/tmp/snd32 \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DENABLE_EXTERNAL_LIBS=OFF \
+            -DENABLE_MPEG=OFF \
+            -DBUILD_PROGRAMS=OFF \
+            -DBUILD_EXAMPLES=OFF \
+            -DBUILD_TESTING=OFF \
+            -DCMAKE_C_FLAGS="-D_WIN32_WINNT=0x0501 -DWINVER=0x0501"
+          cmake --build /tmp/libsndfile32/build
+          cmake --install /tmp/libsndfile32/build
+
+          git clone --recurse-submodules --depth 1 --branch 0.2.3 https://github.com/dcherednik/atracdenc.git /tmp/atracdenc32
+          cd /tmp/atracdenc32
+          patch -p4 < "$GITHUB_WORKSPACE/patches/atracdenc-64k-256k.patch"
+          cmake -S src -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH=/tmp/snd32 \
+            -DCMAKE_C_FLAGS="-D_WIN32_WINNT=0x0501 -DWINVER=0x0501" \
+            -DCMAKE_CXX_FLAGS="-D_WIN32_WINNT=0x0501 -DWINVER=0x0501" \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,--subsystem,console:5.01 -static -static-libgcc -static-libstdc++ -s"
+          cmake --build build
+          cp build/atracdenc.exe "$GITHUB_WORKSPACE/dist/windows-xp-x86/atracdenc.exe"
+          "$GITHUB_WORKSPACE/dist/windows-xp-x86/atracdenc.exe" -h || true
+
       - name: Strict Windows XP PE Subsystem & Import Table Audit
         run: |
           set -euo pipefail
           FORBIDDEN='api-ms-win-crt|ucrtbase\.dll|bcrypt\.dll|WaitOnAddress|WakeByAddress|AcquireSRWLock|InitializeSRWLock|InitializeConditionVariable|SleepConditionVariable|GetTickCount64|GetFinalPathNameByHandle|SetProcessDpiAwareness|IFileOpenDialog|TaskDialogIndirect|CancelIoEx|K32Get'
-          for bin in dist/windows-xp-x86/walkman-cli-xp.exe dist/windows-xp-x86/WalkmanCompanionWin.exe; do
+          for bin in dist/windows-xp-x86/*.exe; do
             echo "=== Auditing $bin ==="
             DUMP_FILE="$(mktemp)"
             objdump -p "$bin" > "$DUMP_FILE"
@@ -81,24 +112,10 @@ jobs:
           ./dist/windows-xp-x86/walkman-cli-xp.exe selftest | grep -q '"fips": true'
           ./dist/windows-xp-x86/walkman-cli-xp.exe devices
 
-      - name: Build patched atracdenc.exe (64k/256k/352k ATRAC3plus + LP2/LP4) for x86
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          git clone --depth 1 https://github.com/dcherednik/atracdenc.git /tmp/atracdenc
-          cd /tmp/atracdenc
-          patch -p4 < "$GITHUB_WORKSPACE/patches/atracdenc-64k-256k.patch" || true
-          cmake -S src -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_FLAGS="-D_WIN32_WINNT=0x0501 -DWINVER=0x0501" \
-            -DCMAKE_EXE_LINKER_FLAGS="-Wl,--subsystem,console:5.01 -static -static-libgcc -static-libstdc++ -s"
-          cmake --build build
-          cp build/atracdenc.exe "$GITHUB_WORKSPACE/dist/windows-xp-x86/atracdenc.exe"
-          "$GITHUB_WORKSPACE/dist/windows-xp-x86/atracdenc.exe" -h || true
-
       - name: Stage README and Notices
         run: |
           cp README.md THIRD_PARTY_NOTICES.md dist/windows-xp-x86/
+          ls -lh dist/windows-xp-x86/
 
       - name: Upload Windows XP SP3 -> 11 Universal x86 Artifact
         uses: actions/upload-artifact@v4
@@ -133,7 +150,6 @@ jobs:
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-libsndfile
             git
             patch
 
@@ -163,19 +179,34 @@ jobs:
           ./dist/windows-x64/walkman-cli-xp.exe selftest | grep -q '"fips": true'
           cp README.md THIRD_PARTY_NOTICES.md dist/windows-x64/
 
-      - name: Build patched atracdenc.exe (x64)
+      - name: Build static patched atracdenc.exe (x64)
         shell: msys2 {0}
         continue-on-error: true
         run: |
           set -euo pipefail
-          git clone --depth 1 https://github.com/dcherednik/atracdenc.git /tmp/atracdenc64
+          git clone --depth 1 --branch 1.2.2 https://github.com/libsndfile/libsndfile.git /tmp/libsndfile64
+          cmake -S /tmp/libsndfile64 -B /tmp/libsndfile64/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/tmp/snd64 \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DENABLE_EXTERNAL_LIBS=OFF \
+            -DENABLE_MPEG=OFF \
+            -DBUILD_PROGRAMS=OFF \
+            -DBUILD_EXAMPLES=OFF \
+            -DBUILD_TESTING=OFF
+          cmake --build /tmp/libsndfile64/build
+          cmake --install /tmp/libsndfile64/build
+
+          git clone --recurse-submodules --depth 1 --branch 0.2.3 https://github.com/dcherednik/atracdenc.git /tmp/atracdenc64
           cd /tmp/atracdenc64
-          patch -p4 < "$GITHUB_WORKSPACE/patches/atracdenc-64k-256k.patch" || true
+          patch -p4 < "$GITHUB_WORKSPACE/patches/atracdenc-64k-256k.patch"
           cmake -S src -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH=/tmp/snd64 \
             -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++ -s"
           cmake --build build
           cp build/atracdenc.exe "$GITHUB_WORKSPACE/dist/windows-x64/atracdenc.exe"
+          ls -lh "$GITHUB_WORKSPACE/dist/windows-x64/"
 
       - name: Upload Windows 10/11 Native x64 Artifact
         uses: actions/upload-artifact@v4
