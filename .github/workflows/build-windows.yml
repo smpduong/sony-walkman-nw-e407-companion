@@ -9,23 +9,23 @@ on:
 
 jobs:
   build-windows-xp-x86:
-    name: Windows XP SP3 -> 11 Universal (32-bit x86, Win32-threads + MSVCRT)
+    name: Windows XP SP3 -> 11 Universal (32-bit x86, MSVCRT)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install MinGW-w64 i686 (Win32 thread model, pure MSVCRT.dll — zero libwinpthread/GetTickCount64)
+      - name: Install MinGW-w64 i686 (pure MSVCRT.dll + XP-compatible libwinpthread)
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++-mingw-w64-i686-win32 cmake ninja-build git patch
+          sudo apt-get install -y g++-mingw-w64-i686-posix cmake ninja-build git patch
 
       - name: Build walkman-cli-xp.exe and WalkmanCompanionWin.exe (XP x86, subsystem 5.01)
         run: |
           set -euo pipefail
           mkdir -p dist/windows-xp-x86
 
-          i686-w64-mingw32-g++-win32 -std=c++11 -O2 -Wall -Wextra \
+          i686-w64-mingw32-g++-posix -std=c++11 -O2 -Wall -Wextra \
             -D_WIN32_WINNT=0x0501 -DWINVER=0x0501 \
             -Wl,--subsystem,console:5.01 \
             -static -static-libgcc -static-libstdc++ -s \
@@ -33,7 +33,7 @@ jobs:
             windows/core-xp/walkman_cli_xp.cpp -ladvapi32
 
           i686-w64-mingw32-windres windows/gui/resource.rc -O coff -o dist/windows-xp-x86/resource.o
-          i686-w64-mingw32-g++-win32 -std=c++11 -O2 -Wall -Wextra \
+          i686-w64-mingw32-g++-posix -std=c++11 -O2 -Wall -Wextra \
             -D_WIN32_WINNT=0x0501 -DWINVER=0x0501 -D_WIN32_IE=0x0600 \
             -municode -mwindows -Wl,--subsystem,windows:5.01 \
             -static -static-libgcc -static-libstdc++ -s \
@@ -48,8 +48,8 @@ jobs:
           cat > /tmp/mingw32-xp.cmake <<'EOF'
           set(CMAKE_SYSTEM_NAME Windows)
           set(CMAKE_SYSTEM_PROCESSOR i686)
-          set(CMAKE_C_COMPILER i686-w64-mingw32-gcc-win32)
-          set(CMAKE_CXX_COMPILER i686-w64-mingw32-g++-win32)
+          set(CMAKE_C_COMPILER i686-w64-mingw32-gcc-posix)
+          set(CMAKE_CXX_COMPILER i686-w64-mingw32-g++-posix)
           set(CMAKE_RC_COMPILER i686-w64-mingw32-windres)
           set(CMAKE_FIND_ROOT_PATH /tmp/snd32 /usr/i686-w64-mingw32)
           set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
