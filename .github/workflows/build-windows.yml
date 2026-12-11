@@ -76,11 +76,14 @@ jobs:
           git clone --recurse-submodules --depth 1 --branch 0.2.3 https://github.com/dcherednik/atracdenc.git /tmp/atracdenc32
           cd /tmp/atracdenc32
           patch -p4 < "$GITHUB_WORKSPACE/patches/atracdenc-64k-256k.patch"
+          sed -i 's/if (WIN32)/if (MSVC)/g; s/if (NOT WIN32)/if (NOT MSVC)/g' src/CMakeLists.txt
           cmake -S src -B build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE=/tmp/mingw32-xp.cmake \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH=/tmp/snd32 \
+            -DLIBSNDFILE_INCLUDE_DIR=/tmp/snd32/include \
+            -DSNDFILE_LIBRARIES=/tmp/snd32/lib/libsndfile.a \
             -DCMAKE_C_FLAGS="-D_WIN32_WINNT=0x0501 -DWINVER=0x0501" \
             -DCMAKE_CXX_FLAGS="-D_WIN32_WINNT=0x0501 -DWINVER=0x0501" \
             -DCMAKE_EXE_LINKER_FLAGS="-Wl,--subsystem,console:5.01 -static -static-libgcc -static-libstdc++ -s"
@@ -210,10 +213,13 @@ jobs:
           git clone --recurse-submodules --depth 1 --branch 0.2.3 https://github.com/dcherednik/atracdenc.git /tmp/atracdenc64
           cd /tmp/atracdenc64
           patch -p4 < "$GITHUB_WORKSPACE/patches/atracdenc-64k-256k.patch"
+          sed -i 's/if (WIN32)/if (MSVC)/g; s/if (NOT WIN32)/if (NOT MSVC)/g' src/CMakeLists.txt
           cmake -S src -B build -G Ninja \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH=/tmp/snd64 \
+            -DLIBSNDFILE_INCLUDE_DIR=/tmp/snd64/include \
+            -DSNDFILE_LIBRARIES=/tmp/snd64/lib/libsndfile.a \
             -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++ -s"
           cmake --build build
           cp build/atracdenc.exe "$GITHUB_WORKSPACE/dist/windows-x64/atracdenc.exe"
